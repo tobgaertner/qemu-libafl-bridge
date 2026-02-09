@@ -8,6 +8,8 @@
 #include "system/runstate.h"
 #include "accel/accel-cpu-ops.h"
 #include "gdbstub/enums.h"
+#include <unistd.h>
+#include <string.h>
 
 #include "libafl/system.h"
 
@@ -15,7 +17,38 @@ int libafl_qemu_toggle_hw_breakpoint(vaddr addr, bool set);
 
 void libafl_qemu_init(int argc, char** argv)
 {
+    // Write to a debug file to bypass any output redirection
+    FILE* debug_file = fopen("/tmp/libafl_qemu_init_debug.txt", "w");
+    if (debug_file) {
+        fprintf(debug_file, "[DEBUG] libafl_qemu_init ENTRY\n");
+        fprintf(debug_file, "[DEBUG] libafl_qemu_init called with %d args:\n", argc);
+        for (int i = 0; i < argc; i++) {
+            fprintf(debug_file, "[DEBUG]   argv[%d] = '%s'\n", i, argv[i]);
+        }
+        fprintf(debug_file, "[DEBUG] libafl_qemu_init calling qemu_init()\n");
+        fclose(debug_file);
+    }
+    
+    // Also try stderr
+    const char* msg1 = "[DEBUG] libafl_qemu_init ENTRY\n";
+    ssize_t ret = write(2, msg1, strlen(msg1));
+    (void)ret;
+    
+    fprintf(stderr, "[DEBUG] libafl_qemu_init called with %d args:\n", argc);
+    fflush(stderr);
+    for (int i = 0; i < argc; i++) {
+        fprintf(stderr, "[DEBUG]   argv[%d] = '%s'\n", i, argv[i]);
+    }
+    fflush(stderr);
+    
     qemu_init(argc, argv);
+    
+    // Write exit to debug file
+    debug_file = fopen("/tmp/libafl_qemu_init_debug.txt", "a");
+    if (debug_file) {
+        fprintf(debug_file, "[DEBUG] libafl_qemu_init EXIT\n");
+        fclose(debug_file);
+    }
 }
 
 int libafl_qemu_run(void)

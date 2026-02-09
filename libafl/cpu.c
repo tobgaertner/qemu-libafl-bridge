@@ -6,6 +6,8 @@
 #include "user/cpu_loop.h"
 #else
 #include "system/memory.h"
+#include "exec/address-spaces.h"
+#include "exec/cpu-common.h"
 #endif
 
 #include "exec/mmap-lock.h"
@@ -39,6 +41,21 @@ uint8_t* libafl_paddr2host(CPUState* cpu, hwaddr addr, bool is_write)
     }
 
     return qemu_map_ram_ptr(mr->ram_block, xlat);
+}
+
+int libafl_phys_mem_write(hwaddr addr, const uint8_t* buf, uint64_t len)
+{
+    /* Use cpu_physical_memory_write which is the standard QEMU API
+     * for host-side physical memory writes. It goes through
+     * address_space_write on address_space_memory. */
+    cpu_physical_memory_write(addr, buf, len);
+    return 0;
+}
+
+int libafl_phys_mem_read(hwaddr addr, uint8_t* buf, uint64_t len)
+{
+    cpu_physical_memory_read(addr, buf, len);
+    return 0;
 }
 
 hwaddr libafl_qemu_current_paging_id(CPUState* cpu)

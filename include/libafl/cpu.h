@@ -12,6 +12,8 @@
 #ifndef CONFIG_USER_ONLY
 uint8_t* libafl_paddr2host(CPUState* cpu, hwaddr addr, bool is_write);
 hwaddr libafl_qemu_current_paging_id(CPUState* cpu);
+int libafl_phys_mem_write(hwaddr addr, const uint8_t* buf, uint64_t len);
+int libafl_phys_mem_read(hwaddr addr, uint8_t* buf, uint64_t len);
 #endif
 
 vaddr libafl_page_from_addr(vaddr addr);

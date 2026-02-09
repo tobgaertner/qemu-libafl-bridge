@@ -1681,14 +1681,22 @@ static MachineClass *select_machine(QDict *qdict, Error **errp)
                                                        false);
     MachineClass *machine_class = NULL;
 
+    fprintf(stderr, "[DEBUG] select_machine: machine_type from qdict = '%s'\n", 
+            machine_type ? machine_type : "(null)");
+
     if (machine_type) {
         machine_class = find_machine(machine_type, machines);
+        fprintf(stderr, "[DEBUG] select_machine: found machine_class = %s\n",
+                machine_class ? machine_class->name : "(null)");
         if (!machine_class) {
             error_setg(errp, "unsupported machine type: \"%s\"", machine_type);
         }
         qdict_del(qdict, "type");
     } else {
+        fprintf(stderr, "[DEBUG] select_machine: no machine_type, using default\n");
         machine_class = find_default_machine(machines);
+        fprintf(stderr, "[DEBUG] select_machine: default machine_class = %s\n",
+                machine_class ? machine_class->name : "(null)");
         if (!machine_class) {
             error_setg(errp, "No machine specified, and there is no default");
         }
