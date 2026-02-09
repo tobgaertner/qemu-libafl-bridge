@@ -50,6 +50,12 @@ typedef struct LibaflFuzzDeviceState {
     uint8_t data[FUZZ_DEVICE_SIZE];   /* Input buffer */
     uint32_t read_pos;                /* FIFO read position */
     uint32_t data_len;                /* Actual input length */
+    /* Response region — independent FIFO for DSP/shared-memory responses */
+    uint32_t resp_read_pos;           /* Response FIFO read position */
+    uint32_t resp_offset;             /* Start of response data in buffer */
+    uint32_t resp_data_len;           /* Length of response data */
+    uint32_t resp_mmio_start;         /* MMIO offset range start for response reads */
+    uint32_t resp_mmio_end;           /* MMIO offset range end for response reads */
     /* Event ring buffer */
     FuzzMmioEvent events[FUZZ_EVENT_RING_SIZE];
     uint32_t event_count;             /* Number of events recorded this iteration */
@@ -72,6 +78,12 @@ void libafl_fuzz_device_reset_read_pos(void);
 uint32_t libafl_fuzz_device_event_count(void);
 const FuzzMmioEvent *libafl_fuzz_device_get_events(void);
 void libafl_fuzz_device_clear_events(void);
+/* Response region API */
+void libafl_fuzz_device_set_response_region(uint32_t buf_offset,
+                                            uint32_t data_len,
+                                            uint32_t mmio_start,
+                                            uint32_t mmio_end);
+void libafl_fuzz_device_reset_response_read_pos(void);
 
 /* ------------------------------------------------------------------ */
 /* Host-side API: called from Rust via FFI                            */
@@ -98,6 +110,43 @@ void libafl_fuzz_device_reset_read_pos(void)
 {
     if (libafl_fuzz_device_read_pos_ptr) {
         *libafl_fuzz_device_read_pos_ptr = 0;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Response region API: called from Rust via FFI                      */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Configure the response region within the device buffer.
+ *
+ * buf_offset: where response data starts in the 4KB buffer
+ * data_len:   how many bytes of response data are valid
+ * mmio_start: MMIO offset range start (reads in this range use response FIFO)
+ * mmio_end:   MMIO offset range end (exclusive)
+ *
+ * When mmio_start == mmio_end (or both 0), the response region is disabled
+ * and all reads use the main FIFO.
+ */
+void libafl_fuzz_device_set_response_region(uint32_t buf_offset,
+                                            uint32_t data_len,
+                                            uint32_t mmio_start,
+                                            uint32_t mmio_end)
+{
+    if (libafl_fuzz_device_state) {
+        LibaflFuzzDeviceState *s = libafl_fuzz_device_state;
+        s->resp_offset = buf_offset;
+        s->resp_data_len = data_len;
+        s->resp_mmio_start = mmio_start;
+        s->resp_mmio_end = mmio_end;
+        s->resp_read_pos = 0;
+    }
+}
+
+void libafl_fuzz_device_reset_response_read_pos(void)
+{
+    if (libafl_fuzz_device_state) {
+        libafl_fuzz_device_state->resp_read_pos = 0;
     }
 }
 
@@ -136,15 +185,37 @@ void libafl_fuzz_device_clear_events(void)
  * FIFO read: each guest read consumes the next `size` bytes from the
  * buffer starting at read_pos, regardless of the MMIO offset.
  * Returns 0 when the input is exhausted.
+ *
+ * If a response region is configured (resp_mmio_start != resp_mmio_end)
+ * and the read offset falls within [resp_mmio_start, resp_mmio_end),
+ * the read consumes from the response FIFO instead of the main FIFO.
+ * This allows drivers to read ioctl payload data from one offset range
+ * and DSP/shared-memory response data from another, each with independent
+ * sequential consumption.
  */
 static uint64_t libafl_fuzz_read(void *opaque, hwaddr offset, unsigned size)
 {
     LibaflFuzzDeviceState *s = LIBAFL_FUZZ_DEVICE(opaque);
     uint64_t val = 0;
+    int is_response = 0;
 
-    if (s->read_pos + size <= s->data_len) {
-        memcpy(&val, &s->data[s->read_pos], size);
-        s->read_pos += size;
+    /* Check if this read falls in the response MMIO offset range */
+    if (s->resp_mmio_start != s->resp_mmio_end &&
+        offset >= s->resp_mmio_start && offset < s->resp_mmio_end) {
+        /* Response FIFO: consume from data[resp_offset + resp_read_pos] */
+        uint32_t abs_pos = s->resp_offset + s->resp_read_pos;
+        if (s->resp_read_pos + size <= s->resp_data_len &&
+            abs_pos + size <= FUZZ_DEVICE_SIZE) {
+            memcpy(&val, &s->data[abs_pos], size);
+            s->resp_read_pos += size;
+        }
+        is_response = 1;
+    } else {
+        /* Main FIFO: consume from data[read_pos] */
+        if (s->read_pos + size <= s->data_len) {
+            memcpy(&val, &s->data[s->read_pos], size);
+            s->read_pos += size;
+        }
     }
     /* else: exhausted — return 0 (driver sees idle/zero) */
 
@@ -154,7 +225,7 @@ static uint64_t libafl_fuzz_read(void *opaque, hwaddr offset, unsigned size)
         ev->offset = offset;
         ev->size = size;
         ev->value = val;
-        ev->read_pos = s->read_pos;
+        ev->read_pos = is_response ? s->resp_read_pos : s->read_pos;
         s->event_count++;
     }
 
@@ -203,6 +274,11 @@ static void libafl_fuzz_device_reset(DeviceState *dev)
     memset(s->data, 0, FUZZ_DEVICE_SIZE);
     s->read_pos = 0;
     s->data_len = 0;
+    s->resp_read_pos = 0;
+    s->resp_offset = 0;
+    s->resp_data_len = 0;
+    s->resp_mmio_start = 0;
+    s->resp_mmio_end = 0;
     s->event_count = 0;
 }
 
