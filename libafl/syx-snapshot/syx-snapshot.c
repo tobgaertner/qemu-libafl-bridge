@@ -7,12 +7,24 @@
 #include "exec/ramlist.h"
 #include "exec/target_page.h"
 
+#include "exec/tb-flush.h"
+
 #include "libafl/syx-snapshot/syx-snapshot.h"
 #include "libafl/syx-snapshot/device-save.h"
 #include "libafl/syx-misc.h"
 
 #define SYX_SNAPSHOT_LIST_INIT_SIZE 4096
 #define SYX_SNAPSHOT_LIST_GROW_FACTOR 2
+
+/*
+ * Flush TCG translation blocks every N snapshot restores to prevent
+ * stale TB accumulation causing host SIGSEGV in long campaigns.
+ * 10000 is a good balance: at 200 exec/s this is ~1 flush per minute.
+ * Set to 1 to flush every restore (correct but slow).
+ * Set to 0 to disable (original behavior, crashes after ~3-4 hours).
+ */
+#define SYX_TB_FLUSH_INTERVAL 10000
+
 #define TARGET_NEXT_PAGE_ADDR(p)                                               \
     ((typeof(p))(((uintptr_t)p + TARGET_PAGE_SIZE) & TARGET_PAGE_MASK))
 
@@ -736,6 +748,37 @@ void syx_snapshot_root_restore(SyxSnapshot* snapshot)
     }
 
     syx_snapshot_dirty_list_flush(snapshot);
+
+    /*
+     * Flush TCG translation blocks periodically to prevent stale TB
+     * accumulation. Snapshot restore writes directly to RAM blocks,
+     * bypassing the normal TB invalidation path. Over long campaigns
+     * (100K+ iterations), the TCG code buffer fills with edge TBs
+     * whose jump chain pointers reference freed memory after a buffer
+     * reallocation, causing a host SIGSEGV (typically a near-null
+     * deref in cpu_exec).
+     *
+     * Upstream QEMU flushes TBs on every load_snapshot via
+     * tcg_vm_change_state (commit 8414218489), but syx fast snapshots
+     * bypass that path entirely.
+     *
+     * Flushing every iteration is too expensive (~5-10ms), so we flush
+     * every SYX_TB_FLUSH_INTERVAL restores. At typical fuzzing rates
+     * (200 exec/s), this adds ~1 flush per minute — negligible overhead
+     * but prevents the crash that otherwise occurs after 3-4 hours.
+     *
+     * We use tb_flush__exclusive_or_serial() because LibAFL forces
+     * MTTCG off (single-threaded RR mode), so we are always in a
+     * serial context here. This matches the upstream pattern in
+     * tcg_vm_change_state for RUN_STATE_RESTORE_VM.
+     */
+    {
+        static uint64_t restore_count = 0;
+        restore_count++;
+        if ((restore_count % SYX_TB_FLUSH_INTERVAL) == 0) {
+            tb_flush__exclusive_or_serial();
+        }
+    }
 
     if (must_unlock_bql) {
         bql_unlock();
