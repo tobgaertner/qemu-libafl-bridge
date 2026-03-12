@@ -45,10 +45,18 @@ static void qwf_inject_to_ce_dest(QualcommWifiFuzzState *s, uint32_t ce,
  * BAR0 MMIO — MHI/BHI registers + fuzz-mode FIFO
  * ═══════════════════════════════════════════════════════════════════════ */
 
+static int qwf_bar0_read_count;
+
 static uint64_t qwf_bar0_read(void *opaque, hwaddr addr, unsigned size)
 {
     QualcommWifiFuzzState *s = opaque;
     uint64_t val = 0;
+
+    if (qwf_bar0_read_count < 20) {
+        fprintf(stderr, "[QWF] BAR0 READ: addr=0x%lx size=%u\n",
+                (unsigned long)addr, size);
+        qwf_bar0_read_count++;
+    }
 
     /* Polling loop detection */
     if (addr == s->last_read_addr) {
@@ -729,6 +737,11 @@ static void qwf_realize(PCIDevice *pdev, Error **errp)
     uint8_t *pci_conf = pdev->config;
     int i;
 
+    fprintf(stderr, "[QWF] realize: device_id=0x%04x, ce_count=%u, "
+            "bar0_size=0x%x, bar2_size=0x%x, msi_vectors=%u\n",
+            pdev->config[PCI_DEVICE_ID] | (pdev->config[PCI_DEVICE_ID + 1] << 8),
+            s->ce_count, s->bar0_size, s->bar2_size, s->msi_vectors);
+
     pci_config_set_interrupt_pin(pci_conf, 1);
 
     /* BAR0: MHI/BHI registers */
@@ -742,9 +755,13 @@ static void qwf_realize(PCIDevice *pdev, Error **errp)
     pci_register_bar(pdev, 2, PCI_BASE_ADDRESS_SPACE_MEMORY, &s->bar2);
 
     /* MSI-X: use BAR1 for MSI-X table/PBA exclusively */
+    fprintf(stderr, "[QWF] realize: initializing MSI-X (%u vectors in BAR1)...\n",
+            s->msi_vectors);
     if (msix_init_exclusive_bar(pdev, s->msi_vectors, 1, errp)) {
+        fprintf(stderr, "[QWF] realize: MSI-X init FAILED\n");
         return;
     }
+    fprintf(stderr, "[QWF] realize: MSI-X init OK, BARs registered\n");
 
     /* Initialize MHI state */
     s->mhi_state = MHI_STATE_RESET;
@@ -783,6 +800,19 @@ static void qwf_exit(PCIDevice *pdev)
     }
 }
 
+/* firmware_handshake property getter/setter */
+static bool qwf_get_firmware_handshake(Object *obj, Error **errp)
+{
+    QualcommWifiFuzzState *s = QWF(obj);
+    return s->firmware_handshake;
+}
+
+static void qwf_set_firmware_handshake(Object *obj, bool value, Error **errp)
+{
+    QualcommWifiFuzzState *s = QWF(obj);
+    s->firmware_handshake = value;
+}
+
 static void qwf_instance_init(Object *obj)
 {
     QualcommWifiFuzzState *s = QWF(obj);
@@ -805,7 +835,8 @@ static void qwf_instance_init(Object *obj)
     object_property_add_uint32_ptr(obj, "msi_vectors",
                                    &s->msi_vectors, OBJ_PROP_FLAG_READWRITE);
     object_property_add_bool(obj, "firmware_handshake",
-                             NULL, NULL);
+                             qwf_get_firmware_handshake,
+                             qwf_set_firmware_handshake);
 }
 
 static void qwf_class_init(ObjectClass *klass, const void *data)
