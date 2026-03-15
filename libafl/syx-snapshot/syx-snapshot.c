@@ -750,6 +750,32 @@ void syx_snapshot_root_restore(SyxSnapshot* snapshot)
     syx_snapshot_dirty_list_flush(snapshot);
 
     /*
+     * Clear pending interrupt requests on all vCPUs. The syx fast
+     * snapshot restores device state (including GIC) and RAM, but
+     * does NOT restore cpu->interrupt_request — a field on CPUState
+     * that is neither device state nor memory.
+     *
+     * Without this, a timer interrupt delivered during iteration N
+     * sets CPU_INTERRUPT_HARD, which persists across snapshot restore
+     * into iteration N+1. This causes non-deterministic crashes:
+     * the stale interrupt fires at a different point in the next
+     * iteration, triggering a die()/panic() that cannot be reproduced
+     * on replay (where the flag starts clean).
+     *
+     * device_restore_all() above restores the GIC to its snapshot
+     * state, so any interrupts that were legitimately pending at
+     * snapshot time will be re-signaled by the GIC on the next
+     * cpu_exec() entry. Clearing interrupt_request here is safe
+     * because the GIC is the authoritative source of interrupt state.
+     */
+    {
+        CPUState* cpu;
+        CPU_FOREACH(cpu) {
+            qatomic_set(&cpu->interrupt_request, 0);
+        }
+    }
+
+    /*
      * Flush TCG translation blocks periodically to prevent stale TB
      * accumulation. Snapshot restore writes directly to RAM blocks,
      * bypassing the normal TB invalidation path. Over long campaigns
