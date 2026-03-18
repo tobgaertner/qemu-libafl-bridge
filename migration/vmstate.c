@@ -126,6 +126,14 @@ static void vmstate_handle_alloc(void *ptr, const VMStateField *field,
         gsize size = vmstate_size(opaque, field);
         size *= vmstate_n_elems(opaque, field);
         if (size) {
+            //// --- Begin LibAFL code ---
+            // Reuse existing allocation during repeated snapshot restores.
+            // The serialized state is identical each time, so the size is
+            // the same. Without this, each restore leaks the old buffer.
+            if (*(void **)ptr != NULL) {
+                return;
+            }
+            //// --- End LibAFL code ---
             *(void **)ptr = g_malloc(size);
         }
     }
