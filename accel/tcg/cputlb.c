@@ -47,6 +47,12 @@
 #include "tb-internal.h"
 #include "tlb-bounds.h"
 #include "internal-common.h"
+
+//// --- Begin LibAFL SNARE code ---
+#ifndef CONFIG_USER_ONLY
+#include "libafl/snare_tlb.h"
+#endif
+//// --- End LibAFL SNARE code ---
 #ifdef CONFIG_PLUGIN
 #include "qemu/plugin-memory.h"
 #endif
@@ -1051,6 +1057,22 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
     }
     addr_page = addr & TARGET_PAGE_MASK;
     paddr_page = full->phys_addr & TARGET_PAGE_MASK;
+
+//// --- Begin LibAFL SNARE code ---
+#ifndef CONFIG_USER_ONLY
+    /*
+     * SNARE intercept: if this TLB fill maps a physical address within
+     * the stripped Page 2 range, call into SNARE before installing the
+     * TLB entry.  snare_tlb_on_fill() may block the vCPU thread
+     * (Command/Broker pattern) until mutation is complete.
+     *
+     * After snare_tlb_on_fill() returns, Page 2 permissions have been
+     * restored and we proceed with normal TLB installation.
+     */
+    snare_tlb_on_fill(cpu, addr, full->phys_addr,
+                       MMU_DATA_LOAD, full->prot, mmu_idx);
+#endif
+//// --- End LibAFL SNARE code ---
 
     prot = full->prot;
     asidx = cpu_asidx_from_attrs(cpu, full->attrs);

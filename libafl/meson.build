@@ -35,5 +35,8 @@ specific_ss.add(when : 'CONFIG_USER_ONLY', if_true: [files(
 specific_ss.add(when : 'CONFIG_USER_ONLY', if_false: [files(
   'system.c',
   'qemu_snapshot.c',
+  'snare.c',
+  'snare_tlb.c',
+  'snare_arch.c',
 )])
 

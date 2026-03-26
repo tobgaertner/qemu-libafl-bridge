@@ -26,7 +26,7 @@
  * Include snare.h via the libafl/ prefix for in-tree QEMU builds.
  * For standalone test compilation, pass both -Iinclude and -Iinclude/libafl.
  */
-#include "snare.h"
+#include "libafl/snare.h"
 
 #include <stdint.h>
 #include <stdbool.h>

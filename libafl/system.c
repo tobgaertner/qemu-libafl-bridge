@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "libafl/system.h"
+#include "libafl/snare_tlb.h"
 
 int libafl_qemu_toggle_hw_breakpoint(vaddr addr, bool set);
 
@@ -42,7 +43,10 @@ void libafl_qemu_init(int argc, char** argv)
     fflush(stderr);
     
     qemu_init(argc, argv);
-    
+
+    /* Register SNARE TLB permission callbacks for double-fetch detection. */
+    snare_tlb_init();
+
     // Write exit to debug file
     debug_file = fopen("/tmp/libafl_qemu_init_debug.txt", "a");
     if (debug_file) {
