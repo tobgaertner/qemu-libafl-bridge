@@ -272,8 +272,9 @@ SnareFaultResult snare_handle_page_fault(uint64_t phys_addr, uint64_t fault_pc,
      * Layer 1: CR3/TTBR filtering (R4-AC1).
      * Wrong process context -- the caller must temporarily restore
      * permissions, step the faulting instruction, and re-strip.
+     * target_cr3 == 0 is a wildcard: match all processes (kernel fuzzing).
      */
-    if (cr3 != g_snare.target_cr3) {
+    if (g_snare.target_cr3 != 0 && cr3 != g_snare.target_cr3) {
         g_snare.non_target_faults++;
         /* R4-AC4: warn once when threshold is hit within an iteration. */
         if (g_snare.non_target_faults == SNARE_NON_TARGET_WARN_THRESHOLD) {
