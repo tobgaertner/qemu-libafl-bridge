@@ -72,9 +72,11 @@ void snare_tlb_strip(uint64_t page_phys, uint64_t page_size)
         tlb_flush_all_cpus_synced(first_cpu);
     }
 
-    fprintf(stderr, "SNARE-TLB: stripped phys [0x%lx, 0x%lx)\n",
-            (unsigned long)page_phys,
-            (unsigned long)(page_phys + page_size));
+    if (snare_is_verbose()) {
+        fprintf(stderr, "SNARE-TLB: stripped phys [0x%lx, 0x%lx)\n",
+                (unsigned long)page_phys,
+                (unsigned long)(page_phys + page_size));
+    }
 }
 
 void snare_tlb_restore(uint64_t page_phys, uint64_t page_size)
@@ -90,9 +92,11 @@ void snare_tlb_restore(uint64_t page_phys, uint64_t page_size)
         tlb_flush_all_cpus_synced(first_cpu);
     }
 
-    fprintf(stderr, "SNARE-TLB: restored phys [0x%lx, 0x%lx)\n",
-            (unsigned long)page_phys,
-            (unsigned long)(page_phys + page_size));
+    if (snare_is_verbose()) {
+        fprintf(stderr, "SNARE-TLB: restored phys [0x%lx, 0x%lx)\n",
+                (unsigned long)page_phys,
+                (unsigned long)(page_phys + page_size));
+    }
 }
 
 /* ---- Init -------------------------------------------------------------- */

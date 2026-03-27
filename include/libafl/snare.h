@@ -147,6 +147,12 @@ typedef void (*snare_perm_fn)(uint64_t page_phys, uint64_t page_size);
 /* Register permission manipulation callbacks. Call once at QEMU startup. */
 void snare_set_permission_callbacks(snare_perm_fn strip, snare_perm_fn restore);
 
+/* Set SNARE verbose logging (per-trap messages). Default: on (1). */
+void snare_set_verbose(int verbose);
+
+/* Check if SNARE verbose logging is enabled. */
+int snare_is_verbose(void);
+
 /* ---- Function Declarations --------------------------------------------- */
 
 /*

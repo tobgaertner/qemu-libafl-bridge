@@ -55,6 +55,10 @@ static SnareState g_snare;
 static snare_perm_fn g_strip_fn   = NULL;
 static snare_perm_fn g_restore_fn = NULL;
 
+/* Verbose logging flag. When 0, per-trap cycle messages are suppressed.
+ * Init/error/warning messages always print regardless of this flag. */
+static int g_verbose = 1;
+
 /*
  * Weak default for Rust-side trap callback.
  * Overridden when linked with the Rust fuzzer binary.
@@ -108,10 +112,12 @@ static void snare_transition(SnarePhase new_phase, uint64_t gva)
     g_snare.last_transition_ts = get_monotonic_ns();
     g_snare.last_fault_gva     = gva;
 
-    fprintf(stderr, "SNARE: %s -> %s (gva=0x%lx)\n",
-            phase_name(g_snare.prev_phase),
-            phase_name(g_snare.phase),
-            (unsigned long)gva);
+    if (g_verbose) {
+        fprintf(stderr, "SNARE: %s -> %s (gva=0x%lx)\n",
+                phase_name(g_snare.prev_phase),
+                phase_name(g_snare.phase),
+                (unsigned long)gva);
+    }
 }
 
 /*
@@ -137,6 +143,16 @@ void snare_set_permission_callbacks(snare_perm_fn strip, snare_perm_fn restore)
 {
     g_strip_fn   = strip;
     g_restore_fn = restore;
+}
+
+void snare_set_verbose(int verbose)
+{
+    g_verbose = verbose;
+}
+
+int snare_is_verbose(void)
+{
+    return g_verbose;
 }
 
 
@@ -351,8 +367,10 @@ SnareFaultResult snare_handle_page_fault(uint64_t phys_addr, uint64_t fault_pc,
         int rc = pthread_cond_timedwait(&g_trap_cond, &g_trap_mutex,
                                         &deadline);
         if (rc == ETIMEDOUT) {
-            fprintf(stderr,
-                    "SNARE: mutation timeout (100ms) -- forcing resume\n");
+            if (g_verbose) {
+                fprintf(stderr,
+                        "SNARE: mutation timeout (100ms) -- forcing resume\n");
+            }
             break;
         }
     }
@@ -361,7 +379,7 @@ SnareFaultResult snare_handle_page_fault(uint64_t phys_addr, uint64_t fault_pc,
     uint64_t trap_end = get_monotonic_ns();
     uint64_t trap_duration = (trap_end > trap_start)
                              ? (trap_end - trap_start) : 0;
-    if (trap_duration > SNARE_TRAP_DURATION_WARN_NS) {
+    if (g_verbose && trap_duration > SNARE_TRAP_DURATION_WARN_NS) {
         fprintf(stderr,
                 "SNARE: trap duration %lu ns exceeds 100us threshold\n",
                 (unsigned long)trap_duration);
