@@ -203,4 +203,17 @@ const MutationRequest *snare_get_request(void);
 /* Read the global SnareState (for diagnostics / FFI inspection). */
 const SnareState *snare_get_state(void);
 
+/*
+ * Rust-side trap callback.  Weak symbol — overridden by the Rust binary
+ * which provides `snare_on_trap_callback` via `#[no_mangle]`.
+ *
+ * Called synchronously from snare_handle_page_fault() when TRAPPED state
+ * is entered.  The callback reads the MutationRequest, applies mutation
+ * to Page 1 in guest RAM, and calls snare_mutation_complete().
+ *
+ * The weak default is a no-op (mutation_complete never called → timeout).
+ * When linked with the Rust fuzzer, the strong symbol overrides this.
+ */
+void snare_on_trap_callback(void);
+
 #endif /* LIBAFL_SNARE_H */

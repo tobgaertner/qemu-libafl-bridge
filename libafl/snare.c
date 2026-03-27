@@ -56,6 +56,16 @@ static snare_perm_fn g_strip_fn   = NULL;
 static snare_perm_fn g_restore_fn = NULL;
 
 /*
+ * Weak default for Rust-side trap callback.
+ * Overridden when linked with the Rust fuzzer binary.
+ */
+__attribute__((weak))
+void snare_on_trap_callback(void)
+{
+    /* No-op: mutation_complete never called → condvar timeout. */
+}
+
+/*
  * Thread synchronization for the Command/Broker pattern (R2-AC3, R2-AC4).
  * When a real load fault is detected (TRAPPED), the QEMU vCPU thread
  * blocks on g_trap_cond until Rust signals mutation_complete.
@@ -128,6 +138,7 @@ void snare_set_permission_callbacks(snare_perm_fn strip, snare_perm_fn restore)
     g_strip_fn   = strip;
     g_restore_fn = restore;
 }
+
 
 /* ---- Public API -------------------------------------------------------- */
 
@@ -308,9 +319,28 @@ SnareFaultResult snare_handle_page_fault(uint64_t phys_addr, uint64_t fault_pc,
     g_snare.pending_request.phase         = (uint32_t)SNARE_TRAPPED;
 
     /*
+     * Invoke the Rust-side mutation callback synchronously.
+     *
+     * In QEMU single-threaded TCG mode, the vCPU and fault handler run on
+     * the same thread.  The original Command/Broker design blocked on a
+     * condvar waiting for a second thread to call snare_mutation_complete().
+     * That deadlocks in single-threaded mode.
+     *
+     * Fix: call snare_on_trap_callback() synchronously here.  The callback
+     * reads the MutationRequest, mutates Page 1, and calls
+     * snare_mutation_complete() which sets mutation_complete = 1.
+     * The condvar check below then immediately succeeds.
+     */
+    snare_on_trap_callback();
+
+    /*
      * Block the calling thread until Rust calls snare_mutation_complete()
      * (Command/Broker pattern, R2-AC3).  The condvar wait uses a 100ms
      * timeout (SNARE_MUTATION_TIMEOUT_NS) as a safety net (R9-AC2).
+     *
+     * In single-threaded mode, mutation_complete should already be set
+     * by the synchronous callback above.  The condvar wait is kept for
+     * future multi-threaded support.
      */
     pthread_mutex_lock(&g_trap_mutex);
 
