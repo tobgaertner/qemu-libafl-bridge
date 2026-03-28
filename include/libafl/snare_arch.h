@@ -25,6 +25,15 @@
 uint64_t snare_get_cr3(void *cpu);
 
 /*
+ * snare_get_pc -- Read the program counter from a CPUState.
+ *
+ * ARM64: Returns env->pc (ELR_EL1 equivalent during translation).
+ * x86_64: Returns env->eip.
+ * Other: Returns 0.
+ */
+uint64_t snare_get_pc(void *cpu);
+
+/*
  * snare_is_prefetch -- Check if the current instruction is a prefetch.
  *
  * ARM64: Detects PRFM (prefetch memory) opcodes.

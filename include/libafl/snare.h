@@ -93,7 +93,7 @@ typedef struct MutationRequest {
  * Explicit padding fields ensure identical layout between C and Rust
  * regardless of compiler padding decisions.
  *
- * Total size: 192 bytes.
+ * Total size: 144 bytes.
  */
 typedef struct SnareState {
     /* State machine */

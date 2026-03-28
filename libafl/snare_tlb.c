@@ -29,6 +29,7 @@
 
 /* Forward declaration for architecture-specific helpers. */
 extern uint64_t snare_get_cr3(void *cpu);
+extern uint64_t snare_get_pc(void *cpu);
 extern bool snare_is_prefetch(void *cpu);
 
 /* ---- Tracked stripped range -------------------------------------------- */
@@ -134,7 +135,7 @@ bool snare_tlb_on_fill(void *cpu_opaque, vaddr addr, hwaddr paddr,
      * Call into the SNARE state machine.  This may BLOCK the calling
      * vCPU thread (Command/Broker pattern) until mutation is complete.
      */
-    result = snare_handle_page_fault(paddr, 0 /* fault_pc: filled by SNARE */,
+    result = snare_handle_page_fault(paddr, snare_get_pc(cpu_opaque),
                                       cr3, type, is_prefetch);
 
     switch (result) {
@@ -156,16 +157,14 @@ bool snare_tlb_on_fill(void *cpu_opaque, vaddr addr, hwaddr paddr,
 
     case SNARE_FAULT_SKIP_PREFETCH:
         /*
-         * Prefetch instruction — the access should be silently dropped.
-         * We return true to prevent the TLB entry from being installed.
-         * The caller should advance the guest PC past the prefetch.
-         *
-         * TODO: Implement PC advancement in the caller (cputlb.c
-         * integration point).  For now, return false to let the
-         * prefetch complete normally (harmless — it just populates
-         * the TLB).
+         * Prefetch instruction — suppress TLB entry installation so
+         * the subsequent real load triggers a fresh TLB fill that
+         * SNARE can trap.  Returning true prevents the caller from
+         * installing a cached entry that would let Fetch 2 bypass
+         * the trap.  The prefetch silently fails (no side effects
+         * beyond a missed cache hint).
          */
-        return false;
+        return true;
 
     case SNARE_FAULT_TRAPPED:
         /*

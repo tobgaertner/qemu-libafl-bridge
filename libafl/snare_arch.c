@@ -50,6 +50,27 @@ uint64_t snare_get_cr3(void *cpu_opaque)
 #endif
 }
 
+/* ---- Program Counter Access -------------------------------------------- */
+
+uint64_t snare_get_pc(void *cpu_opaque)
+{
+    CPUState *cpu = (CPUState *)cpu_opaque;
+
+#if defined(TARGET_ARM)
+    CPUARMState *env = cpu_env(cpu);
+    return env->pc;
+
+#elif defined(TARGET_I386)
+    CPUX86State *env = cpu_env(cpu);
+    return env->eip;
+
+#else
+    (void)cpu;
+    fprintf(stderr, "SNARE: snare_get_pc() not implemented for this target\n");
+    return 0;
+#endif
+}
+
 /* ---- Prefetch Detection ------------------------------------------------ */
 
 /*
