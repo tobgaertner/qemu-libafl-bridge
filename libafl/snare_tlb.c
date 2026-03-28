@@ -52,24 +52,18 @@ void snare_tlb_strip(uint64_t page_phys, uint64_t page_size)
     g_stripped_active     = true;
 
     /*
-     * Flush TLB entries across all vCPUs for any virtual address that
-     * maps into the target physical range.
+     * Flush TLB entries so the next access to Page 2 goes through the
+     * TLB fill path where snare_tlb_on_fill() can intercept it.
      *
-     * QEMU's TLB is indexed by virtual address, not physical.  We cannot
-     * selectively flush by physical address without scanning all entries.
-     * For the single-page SNARE use case, a full flush is acceptable
-     * (it happens once per arm, not per access).
-     *
-     * Use tlb_flush_all_cpus_synced() which schedules the flush on each
-     * vCPU's own thread via async_run_on_cpu(), avoiding the cross-CPU
-     * tlb_flush() safety issue (tlb_flush requires assert_cpu_is_self).
-     *
-     * Note: This is called from snare_arm() which runs on the Rust
-     * fuzzing thread during iteration setup.  first_cpu is used as the
-     * src_cpu for the synced flush.
+     * Use tlb_flush() directly instead of tlb_flush_all_cpus_synced().
+     * The synced variant uses async_run_on_cpu() which can deadlock in
+     * LibAFL mode when the vCPU is between Start/End commands and not
+     * processing its event queue.  In single-threaded TCG (which LibAFL
+     * uses), there is only one vCPU and the assert_cpu_is_self check is
+     * compiled out in release builds (DEBUG_TLB_GATE == 0).
      */
     if (first_cpu) {
-        tlb_flush_all_cpus_synced(first_cpu);
+        tlb_flush(first_cpu);
     }
 
     if (snare_is_verbose()) {
@@ -87,9 +81,11 @@ void snare_tlb_restore(uint64_t page_phys, uint64_t page_size)
      * Flush again so stale "stripped" TLB entries (if any were installed
      * as one-shot step-through entries) are evicted.  The next access
      * performs a normal TLB fill without SNARE interception.
+     *
+     * Direct flush — see strip comment for why we avoid the synced variant.
      */
     if (first_cpu) {
-        tlb_flush_all_cpus_synced(first_cpu);
+        tlb_flush(first_cpu);
     }
 
     if (snare_is_verbose()) {
