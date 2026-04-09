@@ -473,6 +473,9 @@ static void a6xx_gpu_class_init(ObjectClass *klass, const void *data)
     device_class_set_legacy_reset(dc, a6xx_gpu_reset);
     dc->vmsd = &vmstate_a6xx_gpu;
     device_class_set_props(dc, a6xx_gpu_properties);
+    dc->desc = "Adreno A6xx (A650) GPU register shim for KGSL fuzzing";
+    /* Allow dynamic sysbus attachment from command line (-device a6xx-gpu) */
+    dc->user_creatable = true;
     set_bit(DEVICE_CATEGORY_MISC, dc->categories);
 }
 
