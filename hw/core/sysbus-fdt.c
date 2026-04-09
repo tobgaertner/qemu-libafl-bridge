@@ -144,9 +144,10 @@ static int add_a6xx_gpu_fdt_node(SysBusDevice *sbdev, void *opaque)
     PlatformBusDevice *pbus = data->pbus;
     void *fdt = data->fdt;
     const char *parent_node = data->pbus_node_name;
-    char *nodename;
+    char *nodename, *pwrnode, *lvlnode;
     uint32_t reg_attr[2];
     uint64_t mmio_base;
+    int irq;
 
     mmio_base = platform_bus_get_mmio_addr(pbus, sbdev, 0);
     nodename = g_strdup_printf("%s/qcom,kgsl-3d0@%" PRIx64,
@@ -164,6 +165,34 @@ static int add_a6xx_gpu_fdt_node(SysBusDevice *sbdev, void *opaque)
 
     /* Chip ID for Adreno 650 */
     qemu_fdt_setprop_cells(fdt, nodename, "qcom,chipid", 0x06050001);
+
+    /* Interrupt — needed by kgsl_request_irq("kgsl_3d0_irq") */
+    irq = platform_bus_get_irqn(pbus, sbdev, 0);
+    if (irq >= 0) {
+        qemu_fdt_setprop_cells(fdt, nodename, "interrupts",
+                               0 /* GIC_SPI */, irq + data->irq_start,
+                               4 /* IRQ_TYPE_LEVEL_HIGH */);
+        qemu_fdt_setprop_string(fdt, nodename, "interrupt-names",
+                                "kgsl_3d0_irq");
+    }
+
+    /* Mark as QEMU-emulated for CONFIG_QEMU_KGSL_EMU detection */
+    qemu_fdt_setprop_string(fdt, nodename, "qcom,qemu-gpu-emu", "true");
+
+    /* Minimal qcom,gpu-pwrlevels — needed by adreno_of_get_pwrlevels().
+     * Single dummy power level so the driver doesn't fail during probe. */
+    pwrnode = g_strdup_printf("%s/qcom,gpu-pwrlevels", nodename);
+    qemu_fdt_add_subnode(fdt, pwrnode);
+    qemu_fdt_setprop_cells(fdt, pwrnode, "#address-cells", 1);
+    qemu_fdt_setprop_cells(fdt, pwrnode, "#size-cells", 0);
+
+    lvlnode = g_strdup_printf("%s/qcom,gpu-pwrlevel@0", pwrnode);
+    qemu_fdt_add_subnode(fdt, lvlnode);
+    qemu_fdt_setprop_cells(fdt, lvlnode, "reg", 0);
+    qemu_fdt_setprop_cells(fdt, lvlnode, "qcom,gpu-freq", 587000000);
+    qemu_fdt_setprop_cells(fdt, lvlnode, "qcom,bus-freq", 1);
+    g_free(lvlnode);
+    g_free(pwrnode);
 
     /* Status */
     qemu_fdt_setprop_string(fdt, nodename, "status", "ok");
