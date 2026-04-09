@@ -41,7 +41,9 @@ struct A6xxGpuState {
     uint32_t chipid;
     bool trace;
 
-    /* HFI state (simplified — no DMA, ACK everything) */
+    /* HFI state — reserved for future DMA queue message handling.
+     * Currently unused: init auto-ACKs via GMU2HOST_INTR_INFO BIT(0).
+     * Will be needed if boot requires actual HFI queue responses. */
     uint32_t hfi_seqnum;
 };
 
