@@ -42,6 +42,56 @@ The `a6xx-gpu` device is a SysBus device. Add to QEMU via device tree or `-devic
 #   trace   - Enable verbose GPU register trace logging (default: off)
 ```
 
+## GPU Trace Debugging (NFR-3.3)
+
+The A6xx GPU device supports verbose trace logging of all register accesses,
+GMU state transitions, and HFI interactions. This is the `--gpu-trace`
+equivalent described in NFR-3.3, implemented as a device property.
+
+### Enabling trace logging
+
+```bash
+# Enable via device property (recommended)
+qemu-system-aarch64 ... -device a6xx-gpu,trace=on
+
+# Combine with -D to log to a file instead of stderr
+qemu-system-aarch64 ... -device a6xx-gpu,trace=on -D /tmp/gpu_trace.log
+
+# Disable (default behavior)
+qemu-system-aarch64 ... -device a6xx-gpu
+```
+
+### What gets logged
+
+When `trace=on`, the `A6XX_TRACE` macro fires for every MMIO access:
+
+- **All register reads**: offset, DWORD index, returned value
+- **All register writes**: offset, DWORD index, written value
+- **Unhandled register reads**: marked with `unhandled read` prefix
+- **Unhandled register writes**: marked with `unhandled write` prefix
+
+Example output:
+```
+a6xx-gpu: write @0x7e000 (idx=0x1f800) = 0x00000001
+a6xx-gpu: write @0x7e000 (idx=0x1f800) = 0x00000000
+a6xx-gpu: read  @0x7e070 (idx=0x1f81c) = 0x00000100
+a6xx-gpu: read  @0x7e340 (idx=0x1f8d0) = 0x38000000
+a6xx-gpu: unhandled read @0x00100 (idx=0x00040) -> 0x00000000
+```
+
+### Debugging kgsl_core_init() failures
+
+1. Boot with `trace=on` and kernel `loglevel=15 initcall_debug`
+2. Grep the log for `unhandled` to find missing register implementations
+3. Cross-reference the DWORD index with `a6xx_reg.h` to identify the register
+4. Check the Quest 2 kernel source for what value the driver expects
+
+### Test
+
+```bash
+./hunter-seeker/tests/test_gpu_trace.sh
+```
+
 ## Architecture
 
 The A6xx GPU device provides:
