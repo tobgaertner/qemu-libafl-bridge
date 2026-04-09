@@ -424,6 +424,25 @@ static void a6xx_gpu_realize(DeviceState *dev, Error **errp)
     s->regs[A6XX_GMU_HFI_CTRL_STATUS] = 0;
     s->regs[A6XX_GMU_CM3_FW_INIT_RESULT] = 0;
     s->hfi_seqnum = 0;
+
+    /*
+     * Pre-populate DTCM version registers read by load_gmu_version_info().
+     * Without this, gmu->ver.core=0 causes a6xx_gmu_start() to expect
+     * FW_INIT_RESULT=0xBABEFACE (legacy path) instead of BIT(8).
+     * With ver.core > 0x20010004, the driver uses the modern path
+     * expecting val=0x100, mask=0x1FF — matching our BIT(8) response.
+     *
+     * Also sets ver.hfi to v2.0 so the HFI code takes the v2 path
+     * (correct for A650 with gmu_major=2), not the v1 legacy path.
+     *
+     * DTCM base = 0x1C400, version info at offset 0xFF8-0xFFC.
+     * See adreno_a6xx_gmu.c:load_gmu_version_info()
+     */
+    s->regs[0x1C400 + 0xFF8] = 0x20020000;  /* ver.core: GMU v2.2.0 */
+    s->regs[0x1C400 + 0xFF9] = 0x00000000;  /* ver.core_dev */
+    s->regs[0x1C400 + 0xFFA] = 0x00000000;  /* ver.pwr */
+    s->regs[0x1C400 + 0xFFB] = 0x00000000;  /* ver.pwr_dev */
+    s->regs[0x1C400 + 0xFFC] = 0x20000000;  /* ver.hfi: HFI v2.0 */
 }
 
 static void a6xx_gpu_reset(DeviceState *dev)
@@ -435,6 +454,10 @@ static void a6xx_gpu_reset(DeviceState *dev)
     s->regs[A6XX_GMU_GENERAL_7] = 0x00020000;
     s->regs[A6XX_GMU_SPTPRAC_PWR_CLK_STATUS] = A6XX_SPTPRAC_STATUS_ON;
     s->hfi_seqnum = 0;
+
+    /* DTCM version registers — must match realize() */
+    s->regs[0x1C400 + 0xFF8] = 0x20020000;  /* ver.core */
+    s->regs[0x1C400 + 0xFFC] = 0x20000000;  /* ver.hfi */
 }
 
 static const Property a6xx_gpu_properties[] = {
