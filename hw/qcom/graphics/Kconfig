@@ -1,0 +1,2 @@
+config A6XX_GPU
+    bool
