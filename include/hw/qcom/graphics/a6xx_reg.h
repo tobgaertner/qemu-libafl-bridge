@@ -31,7 +31,7 @@
 #define A6XX_RBBM_CLOCK_CNTL               0x0AE   /* a6xx_reg.h */
 #define A6XX_RBBM_CLOCK_CNTL_GMU_GX        0x118   /* a6xx_reg.h */
 #define A6XX_RBBM_INT_0_STATUS             0x201   /* a6xx_reg.h */
-#define A6XX_RBBM_INT_0_MASK               0x205   /* a6xx_reg.h */
+#define A6XX_RBBM_INT_0_MASK               0x038   /* a6xx_reg.h:447 */
 #define A6XX_RBBM_STATUS                   0x210   /* a6xx_reg.h */
 #define A6XX_RBBM_STATUS3                  0x213   /* a6xx_reg.h */
 #define A6XX_RBBM_VBIF_GX_RESET_STATUS     0x215   /* a6xx_reg.h */

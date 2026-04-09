@@ -61,9 +61,9 @@ static uint64_t a6xx_gpu_read(void *opaque, hwaddr addr, unsigned size)
     uint64_t val = 0;
 
     switch (idx) {
-    /* ---- Chip ID ---- */
+    /* ---- Chip ID (stored in regs[] for vmstate snapshot correctness) ---- */
     case A6XX_GMU_GENERAL_0:
-        val = s->chipid;
+        val = s->regs[idx];
         break;
 
     /* ---- GMU Firmware Version ---- */
