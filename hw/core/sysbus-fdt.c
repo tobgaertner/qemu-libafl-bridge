@@ -131,6 +131,47 @@ static bool type_match(SysBusDevice *sbdev, const BindingEntry *entry)
 
 #define TYPE_BINDING(type, add_fn) {(type), NULL, (add_fn), NULL}
 
+/*
+ * add_a6xx_gpu_fdt_node: Create a DT node for the A6xx GPU register shim
+ *
+ * Creates a "qcom,kgsl-3d0" compatible node so the Quest 2 kernel's KGSL
+ * driver can discover the GPU via device tree matching. The node includes
+ * the MMIO resource as "kgsl_3d0_reg_memory" and chip ID property.
+ */
+static int add_a6xx_gpu_fdt_node(SysBusDevice *sbdev, void *opaque)
+{
+    PlatformBusFDTData *data = opaque;
+    PlatformBusDevice *pbus = data->pbus;
+    void *fdt = data->fdt;
+    const char *parent_node = data->pbus_node_name;
+    char *nodename;
+    uint32_t reg_attr[2];
+    uint64_t mmio_base;
+
+    mmio_base = platform_bus_get_mmio_addr(pbus, sbdev, 0);
+    nodename = g_strdup_printf("%s/qcom,kgsl-3d0@%" PRIx64,
+                               parent_node, mmio_base);
+    qemu_fdt_add_subnode(fdt, nodename);
+
+    /* Compatible string for KGSL driver matching */
+    qemu_fdt_setprop_string(fdt, nodename, "compatible", "qcom,kgsl-3d0");
+
+    /* MMIO region — named "kgsl_3d0_reg_memory" by the kernel driver */
+    reg_attr[0] = cpu_to_be32(mmio_base);
+    reg_attr[1] = cpu_to_be32(0x100000); /* 1MB GPU MMIO */
+    qemu_fdt_setprop(fdt, nodename, "reg", reg_attr, 2 * sizeof(uint32_t));
+    qemu_fdt_setprop_string(fdt, nodename, "reg-names", "kgsl_3d0_reg_memory");
+
+    /* Chip ID for Adreno 650 */
+    qemu_fdt_setprop_cells(fdt, nodename, "qcom,chipid", 0x06050001);
+
+    /* Status */
+    qemu_fdt_setprop_string(fdt, nodename, "status", "ok");
+
+    g_free(nodename);
+    return 0;
+}
+
 /* list of supported dynamic sysbus bindings */
 static const BindingEntry bindings[] = {
 #ifdef CONFIG_TPM
@@ -141,6 +182,7 @@ static const BindingEntry bindings[] = {
     TYPE_BINDING(TYPE_RAMFB_DEVICE, no_fdt_node),
     TYPE_BINDING(TYPE_UEFI_VARS_SYSBUS, add_uefi_vars_node),
     TYPE_BINDING("libafl-fuzz-device", no_fdt_node),
+    TYPE_BINDING("a6xx-gpu", add_a6xx_gpu_fdt_node),
     TYPE_BINDING("", NULL), /* last element */
 };
 
