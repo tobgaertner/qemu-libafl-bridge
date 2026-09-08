@@ -25,3 +25,9 @@ GTAGS
 /.idea
 /compile_commands.json
 # --- End LibAFL code ---
+
+# Out-of-tree build dirs. These were committed by accident on the old
+# gpu-emulation-integration branch and produced a 110MB qemu-system-aarch64
+# blob that GitHub refuses to accept.
+/build_standalone/
+/build_gpu/
