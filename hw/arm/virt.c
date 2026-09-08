@@ -3304,6 +3304,7 @@ static void virt_machine_class_init(ObjectClass *oc, const void *data)
     machine_class_allow_dynamic_sysbus_dev(mc, TYPE_ARM_SMMUV3);
     machine_class_allow_dynamic_sysbus_dev(mc, "libafl-fuzz-device");
     machine_class_allow_dynamic_sysbus_dev(mc, "a6xx-gpu");
+    machine_class_allow_dynamic_sysbus_dev(mc, "gen7-gpu");
 #ifdef CONFIG_TPM
     machine_class_allow_dynamic_sysbus_dev(mc, TYPE_TPM_TIS_SYSBUS);
 #endif

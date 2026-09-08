@@ -179,6 +179,25 @@ static int add_a6xx_gpu_fdt_node(SysBusDevice *sbdev, void *opaque)
     /* Mark as QEMU-emulated for CONFIG_QEMU_KGSL_EMU detection */
     qemu_fdt_setprop_string(fdt, nodename, "qcom,qemu-gpu-emu", "true");
 
+    /*
+     * kgsl_bus_init() (kgsl_bus.c:166) REQUIRES a DDR bus level table and returns its error
+     * straight out of probe when there is none. Copied verbatim from the device:
+     *   qcom,bus-table-ddr  = <0x00 0x209a8e 0x2dc6c0 0x5caf6a 0x65ce03
+     *                          0x7cb163 0xa3140c 0xbdf5c2 0xdbb3e5 0xfbc520>;
+     *   qcom,bus-table-cnoc = <0x00 0x64>;
+     * Ten entries, so the pwrlevel's bus-freq/min/max of 9 indexes the last one and passes
+     * validate_pwrlevels().
+     *
+     * The companion "gpu_icc_path" interconnect is deliberately NOT provided: of_icc_get() failing
+     * is only fatal when !gmu_core_scales_bandwidth(), and on a GMU part like gen7_9_x the GMU owns
+     * bandwidth scaling, so the driver tolerates its absence. Emulating an interconnect provider
+     * just to satisfy it would be work for nothing.
+     */
+    qemu_fdt_setprop_cells(fdt, nodename, "qcom,bus-table-ddr",
+                           0x0, 0x209a8e, 0x2dc6c0, 0x5caf6a, 0x65ce03,
+                           0x7cb163, 0xa3140c, 0xbdf5c2, 0xdbb3e5, 0xfbc520);
+    qemu_fdt_setprop_cells(fdt, nodename, "qcom,bus-table-cnoc", 0x0, 0x64);
+
     /* Minimal qcom,gpu-pwrlevels — needed by adreno_of_get_pwrlevels().
      * Single dummy power level so the driver doesn't fail during probe. */
     pwrnode = g_strdup_printf("%s/qcom,gpu-pwrlevels", nodename);
@@ -201,6 +220,190 @@ static int add_a6xx_gpu_fdt_node(SysBusDevice *sbdev, void *opaque)
     return 0;
 }
 
+
+/*
+ * add_gen7_gpu_fdt_node: device tree node for the Adreno gen7 GPU shim
+ *
+ * The KGSL driver discovers the GPU purely through device tree, so this node is as much a part of
+ * the emulation as the register file. Values here are taken from the SHIPPED device tree of the
+ * target (Xiaomi aurora, SM8650), extracted with dtc from its vendor_boot dtb, rather than invented:
+ *
+ *   qcom,kgsl-3d0@3d00000 {
+ *       compatible = "qcom,adreno-gpu-gen7-9-1", "qcom,kgsl-3d0";
+ *       qcom,chipid = <0x43051401>;
+ *       qcom,gpu-model = "Adreno750v2";
+ *       reg-names = "kgsl_3d0_reg_memory", "cx_dbgc", "rscc", "cx_misc", ...;
+ *       gmu { compatible = "qcom,gen7-gmu";
+ *             reg-names = "gmu", "gmu_pdc", "gmu_ao_blk_dec0"; }
+ *   }
+ *
+ * Both compatible strings matter. adreno_probe() walks adreno_gpulist looking for a compatible
+ * match to pick the gpucore, and only "qcom,adreno-gpu-gen7-9-1" selects gen7_9_x; "qcom,kgsl-3d0"
+ * alone would not match any entry. Once matched it then REQUIRES qcom,chipid from the DT
+ * (adreno_get_chipid, adreno.c:544) and fails probe without it.
+ *
+ * On addressing: the driver's register offsets are DWORD indices relative to the GPU base, and they
+ * run past the GPU's own 0x40000 window into the GMU block (CM3_SYSRESET at index 0x1f800 is byte
+ * 0x7e000, which on hardware lands inside the GMU window at gpu_base + 0x68000). A single flat 1 MB
+ * region therefore backs the whole GPU+GMU index space, which is why the GMU's "gmu" and
+ * "gmu_ao_blk_dec0" regs below are expressed as offsets into MMIO region 0 rather than as separate
+ * regions. Only "gmu_pdc", which sits far away at 0xb280000 on hardware, needs its own region.
+ */
+static int add_gen7_gpu_fdt_node(SysBusDevice *sbdev, void *opaque)
+{
+    PlatformBusFDTData *data = opaque;
+    PlatformBusDevice *pbus = data->pbus;
+    void *fdt = data->fdt;
+    const char *parent_node = data->pbus_node_name;
+    char *nodename, *gmunode, *pwrnode, *lvlnode;
+    /* reg_attr removed: the GPU node now emits four windows, built inline below */
+    uint32_t gmu_reg[6];
+    uint64_t mmio_base, pdc_base;
+    int irq;
+
+    mmio_base = platform_bus_get_mmio_addr(pbus, sbdev, 0);
+    pdc_base  = platform_bus_get_mmio_addr(pbus, sbdev, 1);
+
+    nodename = g_strdup_printf("%s/qcom,kgsl-3d0@%" PRIx64, parent_node, mmio_base);
+    qemu_fdt_add_subnode(fdt, nodename);
+
+    /*
+     * Two compatibles, gen7-specific first. qemu_fdt_setprop_string writes one string, so the
+     * stringlist is built by hand.
+     */
+    {
+        static const char compat[] = "qcom,adreno-gpu-gen7-9-1\0qcom,kgsl-3d0";
+        qemu_fdt_setprop(fdt, nodename, "compatible", compat, sizeof(compat));
+    }
+
+    /*
+     * Four register windows, not one. The driver looks each up BY NAME and several of its accessors
+     * do not NULL-check the result:
+     *   - "rscc"    gen7_load_rsc_ucode() writes through rscc_virt unconditionally
+     *   - "cx_misc" the cx_misc accessors WARN_ONCE on a missing mapping, which is fatal under
+     *               panic_on_warn
+     * Offsets are the device's own, expressed relative to the GPU base:
+     *   kgsl_3d0_reg_memory  0x3d00000 +0x00000  0x40000
+     *   cx_dbgc              0x3d61000 +0x61000  0x03000
+     *   rscc                 0x3d50000 +0x50000  0x10000
+     *   cx_misc              0x3d9e000 +0x9e000  0x02000
+     * All four fall inside this device's single 1 MB MMIO region, so they are backed already; what
+     * was missing was telling the driver they exist.
+     */
+    {
+        uint32_t gpu_reg[8];
+
+        gpu_reg[0] = cpu_to_be32(mmio_base);            /* kgsl_3d0_reg_memory */
+        gpu_reg[1] = cpu_to_be32(0x40000);
+        gpu_reg[2] = cpu_to_be32(mmio_base + 0x61000);  /* cx_dbgc */
+        gpu_reg[3] = cpu_to_be32(0x3000);
+        gpu_reg[4] = cpu_to_be32(mmio_base + 0x50000);  /* rscc */
+        gpu_reg[5] = cpu_to_be32(0x10000);
+        gpu_reg[6] = cpu_to_be32(mmio_base + 0x9e000);  /* cx_misc */
+        gpu_reg[7] = cpu_to_be32(0x2000);
+        qemu_fdt_setprop(fdt, nodename, "reg", gpu_reg, sizeof(gpu_reg));
+    }
+    {
+        static const char rnames[] = "kgsl_3d0_reg_memory\0cx_dbgc\0rscc\0cx_misc";
+        qemu_fdt_setprop(fdt, nodename, "reg-names", rnames, sizeof(rnames));
+    }
+
+    /* Adreno 750 v2, straight from the device's own DT. */
+    qemu_fdt_setprop_cells(fdt, nodename, "qcom,chipid", 0x43051401);
+    qemu_fdt_setprop_string(fdt, nodename, "qcom,gpu-model", "Adreno750v2");
+
+    irq = platform_bus_get_irqn(pbus, sbdev, 0);
+    if (irq >= 0) {
+        qemu_fdt_setprop_cells(fdt, nodename, "interrupts",
+                               0, irq + data->irq_start, 4);
+        qemu_fdt_setprop_string(fdt, nodename, "interrupt-names", "kgsl_3d0_irq");
+    }
+
+    qemu_fdt_setprop_string(fdt, nodename, "qcom,qemu-gpu-emu", "true");
+
+    /*
+     * kgsl_bus_init() (kgsl_bus.c:166) REQUIRES a DDR bus level table and returns its error
+     * straight out of probe when there is none. Copied verbatim from the device:
+     *   qcom,bus-table-ddr  = <0x00 0x209a8e 0x2dc6c0 0x5caf6a 0x65ce03
+     *                          0x7cb163 0xa3140c 0xbdf5c2 0xdbb3e5 0xfbc520>;
+     *   qcom,bus-table-cnoc = <0x00 0x64>;
+     * Ten entries, so the pwrlevel's bus-freq/min/max of 9 indexes the last one and passes
+     * validate_pwrlevels().
+     *
+     * The companion "gpu_icc_path" interconnect is deliberately NOT provided: of_icc_get() failing
+     * is only fatal when !gmu_core_scales_bandwidth(), and on a GMU part like gen7_9_x the GMU owns
+     * bandwidth scaling, so the driver tolerates its absence. Emulating an interconnect provider
+     * just to satisfy it would be work for nothing.
+     */
+    qemu_fdt_setprop_cells(fdt, nodename, "qcom,bus-table-ddr",
+                           0x0, 0x209a8e, 0x2dc6c0, 0x5caf6a, 0x65ce03,
+                           0x7cb163, 0xa3140c, 0xbdf5c2, 0xdbb3e5, 0xfbc520);
+    qemu_fdt_setprop_cells(fdt, nodename, "qcom,bus-table-cnoc", 0x0, 0x64);
+
+    /* adreno_of_get_pwrlevels() fails probe if there is no power level table. */
+    pwrnode = g_strdup_printf("%s/qcom,gpu-pwrlevels", nodename);
+    qemu_fdt_add_subnode(fdt, pwrnode);
+    qemu_fdt_setprop_cells(fdt, pwrnode, "#address-cells", 1);
+    qemu_fdt_setprop_cells(fdt, pwrnode, "#size-cells", 0);
+    lvlnode = g_strdup_printf("%s/qcom,gpu-pwrlevel@0", pwrnode);
+    qemu_fdt_add_subnode(fdt, lvlnode);
+    qemu_fdt_setprop_cells(fdt, lvlnode, "reg", 0);
+    /*
+     * Property set and values taken from the device's own lowest power level:
+     *   qcom,gpu-pwrlevel@0 { qcom,gpu-freq = <0x35d2afc0>; qcom,level = <0x180>;
+     *                         qcom,bus-freq/min/max = <0x09>; qcom,acd-level = <0x882a5ffd>; }
+     * adreno_of_get_pwrlevel() (adreno.c:643-697) treats gpu-freq, level and bus-freq as MANDATORY
+     * and fails probe with -EINVAL if any is absent -- omitting qcom,level is what made the first
+     * working bind still fail with "Unable to read qcom,level".
+     */
+    qemu_fdt_setprop_cells(fdt, lvlnode, "qcom,gpu-freq", 0x35d2afc0);
+    qemu_fdt_setprop_cells(fdt, lvlnode, "qcom,level", 0x180);
+    qemu_fdt_setprop_cells(fdt, lvlnode, "qcom,bus-freq", 9);
+    qemu_fdt_setprop_cells(fdt, lvlnode, "qcom,bus-min", 9);
+    qemu_fdt_setprop_cells(fdt, lvlnode, "qcom,bus-max", 9);
+    qemu_fdt_setprop_cells(fdt, lvlnode, "qcom,acd-level", 0x882a5ffd);
+    g_free(lvlnode);
+    g_free(pwrnode);
+
+    /*
+     * The GMU is a SIBLING node, not a child of the GPU node.
+     *
+     * This matters and it is easy to get wrong. The shipped device tree puts qcom,gmu@3d69000 at
+     * the same /soc level as qcom,kgsl-3d0@3d00000, and the reason is structural: Linux only
+     * creates platform devices for children of a node that is itself a bus (simple-bus and
+     * friends). A gmu node nested inside the GPU node gets no platform device at all, so
+     * gen7_gmu_probe_dev() never runs, never calls component_add(), and adreno_bind() therefore
+     * never fires -- adreno_probe() succeeds, kgsl-3d binds, and yet no /sys/class/kgsl device is
+     * ever created. That failure is silent: the driver logs nothing.
+     *
+     * Emitting it as a sibling of the GPU under the platform bus gives it a real platform device.
+     * Its register windows still point into this device's MMIO regions, so the accesses land in the
+     * emulation regardless of where the node sits in the tree.
+     */
+    gmunode = g_strdup_printf("%s/qcom,gmu@%" PRIx64, parent_node, mmio_base + 0x69000);
+    qemu_fdt_add_subnode(fdt, gmunode);
+    qemu_fdt_setprop_string(fdt, gmunode, "compatible", "qcom,gen7-gmu");
+
+    gmu_reg[0] = cpu_to_be32(mmio_base + 0x69000);  /* "gmu" */
+    gmu_reg[1] = cpu_to_be32(0x37000);
+    gmu_reg[2] = cpu_to_be32(pdc_base);             /* "gmu_pdc" */
+    gmu_reg[3] = cpu_to_be32(0x10000);
+    gmu_reg[4] = cpu_to_be32(mmio_base + 0x40000);  /* "gmu_ao_blk_dec0" */
+    gmu_reg[5] = cpu_to_be32(0x10000);
+    qemu_fdt_setprop(fdt, gmunode, "reg", gmu_reg, sizeof(gmu_reg));
+    {
+        static const char rnames[] = "gmu\0gmu_pdc\0gmu_ao_blk_dec0";
+        qemu_fdt_setprop(fdt, gmunode, "reg-names", rnames, sizeof(rnames));
+    }
+    qemu_fdt_setprop_string(fdt, gmunode, "status", "ok");
+    g_free(gmunode);
+
+    qemu_fdt_setprop_string(fdt, nodename, "status", "ok");
+
+    g_free(nodename);
+    return 0;
+}
+
 /* list of supported dynamic sysbus bindings */
 static const BindingEntry bindings[] = {
 #ifdef CONFIG_TPM
@@ -212,6 +415,7 @@ static const BindingEntry bindings[] = {
     TYPE_BINDING(TYPE_UEFI_VARS_SYSBUS, add_uefi_vars_node),
     TYPE_BINDING("libafl-fuzz-device", no_fdt_node),
     TYPE_BINDING("a6xx-gpu", add_a6xx_gpu_fdt_node),
+    TYPE_BINDING("gen7-gpu", add_gen7_gpu_fdt_node),
     TYPE_BINDING("", NULL), /* last element */
 };
 

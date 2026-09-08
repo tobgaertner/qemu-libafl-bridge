@@ -37,6 +37,7 @@ config ARM_VIRT
     select ACPI_CXL
     select ACPI_HMAT
     select A6XX_GPU
+    select GEN7_GPU
 
 config CUBIEBOARD
     bool

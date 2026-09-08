@@ -1,2 +1,5 @@
 config A6XX_GPU
     bool
+
+config GEN7_GPU
+    bool
